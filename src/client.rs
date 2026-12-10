@@ -388,7 +388,9 @@ pub async fn json(path: String, quarantine: bool) -> Result<Value, String> {
 		warn!("Rate limit {current_rate_limit} is low. Spawning force_refresh_token()");
 		tokio::spawn(force_refresh_token());
 	}
-	OAUTH_RATELIMIT_REMAINING.fetch_sub(1, Ordering::SeqCst);
+	// Saturate at zero; a wrapping fetch_sub would jump to u16::MAX and suppress the low-limit refresh.
+	#[allow(deprecated)] // try_update is newer than the project's MSRV.
+	let _ = OAUTH_RATELIMIT_REMAINING.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |remaining| remaining.checked_sub(1));
 
 	// Fetch the url...
 	match reddit_get(encode_thread_route(&path), quarantine).await {
