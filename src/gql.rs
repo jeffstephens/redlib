@@ -194,7 +194,9 @@ fn parse_path(path: &str) -> Option<(String, Option<String>)> {
 	let tail = if let Some(tail) = base.strip_prefix("/comments/") {
 		tail
 	} else {
-		let (sub, rest) = base.strip_prefix("/r/")?.split_once('/')?;
+		// Posts to a user's profile are routed as /user/<name>/comments/<id>.
+		let owned = base.strip_prefix("/r/").or_else(|| base.strip_prefix("/user/"))?;
+		let (sub, rest) = owned.split_once('/')?;
 		if sub.is_empty() {
 			return None;
 		}
@@ -486,6 +488,7 @@ mod tests {
 			"/r/unixporn/comments/1xdp2ww/title/.json?sort=new",
 			"/comments/1xdp2ww.json",
 			"/r/comments/comments/1xdp2ww/.json",
+			"/user/spez/comments/1xdp2ww/title/.json",
 		] {
 			assert_eq!(parse_path(path), Some(("1xdp2ww".into(), None)));
 		}
@@ -497,6 +500,7 @@ mod tests {
 			"/r/rust/hot.json",
 			"/user/a/comments.json",
 			"/r//comments/abc.json",
+			"/user//comments/abc.json",
 			"/comments/.json",
 			"/comments/a/title/b/extra.json",
 			"/comments/a%2fb.json",
