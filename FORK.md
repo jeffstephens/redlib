@@ -149,3 +149,20 @@ Operators may additionally set environment-only `REDLIB_ARCHIVE_EXCLUDED_USERS`
 to a comma-separated username list; this list is not published in instance info.
 Rosint's own exclusions are not a shared provider removal list. Removal links
 on the archive page point to the original providers.
+
+## Blocked wiki pages and sidebars
+
+When Reddit returns an HTML 403 for a subreddit wiki page's JSON, fetch the
+logged-out `/r/<sub>/wiki/<page>/` web page through the browser transport and
+use its `md wiki` block, which carries the same rendered HTML as the API's
+`content_html`. When `about.json` is blocked for `/r/<sub>/about/sidebar`, the
+sidebar is rebuilt from the logged-out `/r/<sub>/about/` page: the community
+description, text widgets, rules and bookmark links. This reflects the current
+widget sidebar rather than the old-style `description_html`; image and app
+widgets are omitted.
+
+Scraped HTML is sanitized, keeps only `wiki_` heading anchors, rewrites Reddit
+links locally and drops images that cannot be proxied. Results are cached for
+60 seconds (32 entries each). Only canonical subreddit wiki and about paths are
+fetched or followed through redirects, and bot-check pages are reported as
+failures. Changes to Reddit's page markup can break either fallback.
