@@ -36,7 +36,11 @@ fn allowed_url(url: &Url) -> bool {
 		&& url.port_or_known_default() == Some(443)
 		&& url.username().is_empty()
 		&& url.password().is_none()
-		&& (fragment || search_path(path))
+		&& (fragment || search_path(path) || subreddit_page_path(path))
+}
+
+fn valid_sub(sub: &str) -> bool {
+	!sub.is_empty() && sub.len() <= 21 && sub.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 /// The site-wide or single-subreddit web search page.
@@ -44,7 +48,26 @@ fn search_path(path: &str) -> bool {
 	let Some(sub) = path.strip_prefix("/r/").and_then(|rest| rest.strip_suffix("/search/")) else {
 		return path == "/search/";
 	};
-	!sub.is_empty() && sub.len() <= 21 && sub.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+	valid_sub(sub)
+}
+
+/// A subreddit's about page (sidebar widgets) or one of its wiki pages.
+fn subreddit_page_path(path: &str) -> bool {
+	let Some((sub, rest)) = path.strip_prefix("/r/").and_then(|rest| rest.split_once('/')) else {
+		return false;
+	};
+	if !valid_sub(sub) {
+		return false;
+	}
+	if rest == "about/" || rest == "wiki/" {
+		return true;
+	}
+	rest.strip_prefix("wiki/").and_then(|page| page.strip_suffix('/')).is_some_and(|page| {
+		page.len() <= 128
+			&& page
+				.split('/')
+				.all(|segment| !segment.is_empty() && segment.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
+	})
 }
 
 /// Fetch a logged-out web search page as a browser navigation.
@@ -53,10 +76,23 @@ pub async fn search_page(path: String) -> Result<String, String> {
 	if !search_path(url.path()) {
 		return Err("Refusing non-search URL".into());
 	}
-	let _permit = REQUESTS.acquire().await.map_err(|_| "Search transport stopped")?;
+	navigate(url).await
+}
+
+/// Fetch a logged-out subreddit wiki or about page as a browser navigation.
+pub async fn subreddit_page(path: String) -> Result<String, String> {
+	let url = fragment_url(&path)?;
+	if !subreddit_page_path(url.path()) {
+		return Err("Refusing non-subreddit page URL".into());
+	}
+	navigate(url).await
+}
+
+async fn navigate(url: Url) -> Result<String, String> {
+	let _permit = REQUESTS.acquire().await.map_err(|_| "Web transport stopped")?;
 	let html = timeout(Duration::from_secs(20), fetch_as(url, None, true))
 		.await
-		.map_err(|_| "Reddit search request timed out")??;
+		.map_err(|_| "Reddit web request timed out")??;
 	if html.contains("<title>Reddit - Prove your humanity</title>") || html.contains("namedItem(\"solution\")") {
 		return Err("Reddit answered with a bot check".into());
 	}
@@ -207,6 +243,22 @@ mod tests {
 		assert!(fragment_url("/search/?q=rust&type=posts").is_ok());
 		assert!(fragment_url("/r/rust/search/?q=x&restrict_sr=1").is_ok());
 		for path in ["/r/rust/search/../../api/v1/me", "/r/a/b/search/", "/r//search/", "/user/x/search/"] {
+			assert!(fragment_url(path).is_err(), "{path}");
+		}
+		for path in ["/r/rust/about/", "/r/rust/wiki/", "/r/rust/wiki/index/", "/r/Fitness/wiki/faq/nutrition-101/"] {
+			assert!(fragment_url(path).is_ok(), "{path}");
+		}
+		for path in [
+			"/r/rust/about",
+			"/r/rust/about/sidebar/",
+			"/r/rust/wiki/index",
+			"/r/rust/wiki//",
+			"/r/rust/wiki/a//b/",
+			"/r/rust/wiki/../../api/v1/me/",
+			"/r/rust/wiki/%2e%2e/api/",
+			"/r/rust/wiki/index.json/",
+			"/r/a.b/wiki/index/",
+		] {
 			assert!(fragment_url(path).is_err(), "{path}");
 		}
 	}

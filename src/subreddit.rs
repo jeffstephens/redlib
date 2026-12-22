@@ -470,10 +470,16 @@ pub async fn wiki(req: Request<Body>) -> Result<Response<Body>, String> {
 	let path: String = format!("/r/{sub}/wiki/{page}.json?raw_json=1");
 	let url = req.uri().to_string();
 
-	match json(path, quarantined).await {
-		Ok(response) => Ok(template(&WikiTemplate {
+	let wiki = match json(path, quarantined).await {
+		Ok(response) => Ok(rewrite_urls(response["data"]["content_html"].as_str().unwrap_or("<h3>Wiki not found</h3>"))),
+		Err(msg) if crate::web_pages::blocked(&msg) => crate::web_pages::wiki(sub.clone(), page.clone()).await,
+		Err(msg) => Err(msg),
+	};
+
+	match wiki {
+		Ok(wiki) => Ok(template(&WikiTemplate {
 			sub,
-			wiki: rewrite_urls(response["data"]["content_html"].as_str().unwrap_or("<h3>Wiki not found</h3>")),
+			wiki,
 			page,
 			prefs: Preferences::new(&req),
 			url,
@@ -501,11 +507,16 @@ pub async fn sidebar(req: Request<Body>) -> Result<Response<Body>, String> {
 	let path: String = format!("/r/{sub}/about.json?raw_json=1");
 	let url = req.uri().to_string();
 
-	// Send a request to the url
-	match json(path, quarantined).await {
-		// If success, receive JSON in response
-		Ok(response) => Ok(template(&WikiTemplate {
-			wiki: rewrite_urls(&val(&response, "description_html")),
+	// Send a request to the url, falling back to the web about page when blocked
+	let sidebar = match json(path, quarantined).await {
+		Ok(response) => Ok(rewrite_urls(&val(&response, "description_html"))),
+		Err(msg) if crate::web_pages::blocked(&msg) => crate::web_pages::sidebar(sub.clone()).await,
+		Err(msg) => Err(msg),
+	};
+
+	match sidebar {
+		Ok(sidebar) => Ok(template(&WikiTemplate {
+			wiki: sidebar,
 			// wiki: format!(
 			// 	"{}<hr><h1>Moderators</h1><br><ul>{}</ul>",
 			// 	rewrite_urls(&val(&response, "description_html"),
